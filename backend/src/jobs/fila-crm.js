@@ -41,9 +41,8 @@ function comLimite(promessa, ms) {
   return Promise.race([promessa, new Promise((_, rej) => { t = setTimeout(() => rej(new TempoEsgotado(`passou de ${Math.round(ms / 1000)}s`)), ms) })])
     .finally(() => clearTimeout(t))
 }
-// Vida em grupo: sub-tipo do Quiver conhecido só para estas seguradoras (o robô já trata as duas). Para as demais o CRM precisa mandar
-// "subtipo_label"; sem isso a fatura volta como exceção, em vez de ser gravada com o sub-tipo de transporte.
-const VIDA_CONHECIDA = ['unimed', 'icatu']
+// 02/12/2026: o sub-tipo é "FATURA MENSAL" (55) para todos os ramos e seguradoras (window.setSubtipoFaturaMensal no robô): a trava
+// "sub-tipo de vida não definido" para seguradoras fora de Unimed/Icatu saiu.
 
 let sessao = null        // { browser, page }
 let falhasPortal = 0
@@ -108,13 +107,8 @@ function lerComprovante(caminho) {
 /** Processa UMA fatura e devolve o corpo do resultado para o CRM. */
 async function processar(item) {
   const fatura = paraRobo(item)
-  const seg = fatura.seguradora.toLowerCase()
   for (const k of ['seguradora', 'apolice', 'endosso', 'emissao', 'inicio_vigencia', 'fim_vigencia', 'premio_liquido', 'vencimento']) {
     if (!fatura[k]) return { ok: false, tecnico: false, erro_tipo: 'DADO_FALTANDO', erro: `Fatura sem ${k} — completar no CRM` }
-  }
-  if (item.tipo === 'vida' && !fatura.subtipoLabel && !VIDA_CONHECIDA.some((s) => seg.includes(s))) {
-    return { ok: false, tecnico: false, erro_tipo: 'SUBTIPO_VIDA_NAO_DEFINIDO',
-      erro: `Sub-tipo de vida em grupo não definido para ${fatura.seguradora}: informar o texto do sub-tipo do Quiver` }
   }
   if (item.tipo !== 'vida' && item.tipo !== 'carga') {
     return { ok: false, tecnico: false, erro_tipo: 'TIPO_INVALIDO', erro: `Tipo "${item.tipo}" não é carga nem vida` }

@@ -77,6 +77,31 @@ window.setSelectByText = (doc, id, text) => {
   console.warn('[Quiver] setSelectByText: opção não encontrada:', id, text);
   return false;
 };
+// 02/12/2026 (Adriano): sub-tipo único "FATURA MENSAL" (código interno 55 no Quiver) para TODOS os ramos — transporte, vida e os
+// demais. Antes: transporte "Movimento Fatura - Transportes" (36) e vida "FATURA MENSAL" só Unimed/Icatu (as outras seguradoras de
+// vida voltavam como exceção de sub-tipo). Escolhe pelo texto (caminho que já funcionava na vida); sem o texto, tenta o código 55;
+// e confere a opção escolhida — nunca segue com o campo vazio. Se o Quiver não oferecer FATURA MENSAL na apólice mas tiver o
+// sub-tipo antigo de transporte (36), usa o 36 (igual a antes) e avisa no log.
+window.subtipoEhFaturaMensal = (el) => {
+  const opt = el && el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+  return !!opt && ((opt.textContent || '').trim().toUpperCase() === 'FATURA MENSAL' || String(el.value) === '55');
+};
+window.setSubtipoFaturaMensal = (doc) => {
+  const el = doc.getElementById('Documento_SubTipo');
+  if (!el) { console.warn('[Quiver] sub-tipo: campo Documento_SubTipo não encontrado'); return ''; }
+  const opcoes = Array.from(el.options || []);
+  if (!window.setSelectByText(doc, 'Documento_SubTipo', 'FATURA MENSAL') && opcoes.some((o) => String(o.value) === '55')) {
+    window.setField(doc, 'Documento_SubTipo', '55');
+  }
+  if (window.subtipoEhFaturaMensal(el)) return 'fatura_mensal';
+  if (opcoes.some((o) => String(o.value) === '36')) {
+    window.setField(doc, 'Documento_SubTipo', '36');
+    console.warn('[Quiver] sub-tipo FATURA MENSAL (55) não disponível nesta apólice: usado o 36 (Movimento Fatura - Transportes)');
+    if (String(el.value) === '36') return 'reserva_36';
+  }
+  console.warn('[Quiver] sub-tipo FATURA MENSAL (55) não disponível nesta apólice');
+  return '';
+};
 window.clickBtn = (doc, text) => {
   for (const btn of doc.querySelectorAll('button, input[type="button"], a')) {
     if (btn.textContent.trim().includes(text) || (btn.value||'').includes(text)) { btn.click(); return true; }
@@ -192,20 +217,12 @@ window.startFatura = (apolice, endosso, emissao, inicio, fim, proposta, vencimen
             if (!d2) { window.__quiverErro = 'SUBTIPO_NAO_CARREGOU'; return; }
             const segL = (seguradora || '').toLowerCase();
             const subL = (subtipoLabel || '').trim();
-            let subtipoPorTexto = false;
-            if (subL) {
-              // SubTipo informado explicitamente (ex: planilha AKAD RC-V → "FATURA MENSAL")
-              window.setSelectByText(d2, 'Documento_SubTipo', subL);
-              subtipoPorTexto = true;
-            } else if (segL.includes('unimed')) {
-              // Unimed Vida em Grupo: subtipo "FATURA MENSAL"
-              window.setSelectByText(d2, 'Documento_SubTipo', 'FATURA MENSAL');
-              subtipoPorTexto = true;
-            } else {
-              // Transporte: "Movimento Fatura - Transportes" (value=36)
-              window.setField(d2, 'Documento_SubTipo', '36');
-            }
-            // Allianz/AKAD: endosso com 6 dígitos (padding zeros). Tokio/AXA/Unimed/FATURA MENSAL: EXATO como veio.
+            // 02/12/2026: sub-tipo "FATURA MENSAL" (55) para todos os ramos — ver window.setSubtipoFaturaMensal
+            if (!window.setSubtipoFaturaMensal(d2)) { window.__quiverErro = 'FATURA_MENSAL_SEM_OPCAO'; return; }
+            // A troca do sub-tipo dispara postback ASP.NET: espera ~2s e confere os campos de novo (caminho que já valia para a vida)
+            const subtipoPorTexto = true;
+            // Formato do endosso: mesma regra de antes, que não depende do sub-tipo escolhido. Allianz/AKAD: 6 dígitos (zeros à
+            // esquerda); Tokio/AXA/Chubb/Unimed e quem já vinha com "FATURA MENSAL" explícito (planilha AKAD RC-V, Icatu): EXATO como veio.
             const subUpper = subL.toUpperCase();
             const endFmt = (segL.includes('tokio') || segL.includes('axa') || segL.includes('chubb') || segL.includes('unimed') || subUpper === 'FATURA MENSAL') ? String(endosso) : String(endosso).padStart(6,'0');
             // Quando SubTipo é alterado por TEXTO, há postback ASP.NET que pode resetar campos.
@@ -218,10 +235,10 @@ window.startFatura = (apolice, endosso, emissao, inicio, fim, proposta, vencimen
               if (tipoEl && (!tipoEl.value || tipoEl.value === '' || tipoEl.value === '0')) {
                 window.setField(d2, 'Documento_TipoDocumento', '9');
               }
-              // Re-aplica SubTipo se zerou
+              // Re-aplica o sub-tipo se o postback tiver zerado (FATURA MENSAL; ou o 36 quando a apólice não oferece FATURA MENSAL)
               const subEl = d2.getElementById('Documento_SubTipo');
-              if (subEl && (!subEl.value || subEl.value === '' || subEl.value === '0') && subL) {
-                window.setSelectByText(d2, 'Documento_SubTipo', subL);
+              if (subEl && (!subEl.value || subEl.value === '' || subEl.value === '0')) {
+                if (!window.setSubtipoFaturaMensal(d2)) { window.__quiverErro = 'FATURA_MENSAL_SEM_OPCAO'; return; }
               }
               window.setField(d2, 'Documento_Endosso', endFmt);
               window.setField(d2, 'Documento_DataEmissao', emissao);
@@ -305,6 +322,7 @@ window.startFatura = (apolice, endosso, emissao, inicio, fim, proposta, vencimen
 
 const ERROS = [
   { match: ['APOLICE_NAO_ENCONTRADA'],      tipo: 'APOLICE_NAO_ENCONTRADA', label: 'Apólice não encontrada',         orientacao: 'Verifique se a apólice está ativa e cadastrada no Quiver PRO.' },
+  { match: ['FATURA_MENSAL_SEM_OPCAO'],     tipo: 'SUBTIPO_SEM_FATURA_MENSAL', label: 'Sub-tipo FATURA MENSAL não disponível', orientacao: 'O Quiver não ofereceu o sub-tipo FATURA MENSAL (55) nesta apólice: conferir a apólice no Quiver e cadastrar à mão.' },
   { match: ['MSG069','SUBTIPO','SUBTIPO_NAO_CARREGOU'], tipo: 'MSG069',   label: 'Erro MSG069 — Sub-tipo',          orientacao: 'Problema de timing. Reenvie esta fatura.' },
   { match: ['MSG097','ENDOSSO_DUPLICADO'],  tipo: 'ENDOSSO_DUPLICADO',     label: 'Endosso já cadastrado (MSG097)', orientacao: 'Esta fatura já existe no Quiver. Verifique se foi cadastrada anteriormente.' },
   { match: ['IFRAME_NAO_CARREGOU','BTN_GRAVAR_NAO_ENCONTRADO'], tipo: 'IFRAME_TIMEOUT', label: 'Quiver não carregou corretamente', orientacao: 'Portal lento. Reenvie o PDF.' },
